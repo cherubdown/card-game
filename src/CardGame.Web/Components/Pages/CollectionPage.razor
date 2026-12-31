@@ -1,0 +1,27 @@
+@page "/collection"
+@inject PlayerProfile Profile
+
+<h1>Collection</h1>
+<p>
+    <button class="action" @onclick="Profile.OpenPack">Open a pack</button>
+    @if (Profile.LastPack is [_, ..] pack) { <span role="status">You got @string.Join(", ", pack.Select(id => Cards.All[id].Name)).</span> }
+</p>
+
+<h2>Deck: @Profile.Deck.Total of @Cards.DeckRules.MaxCards cards</h2>
+@if (Profile.DeckProblems is [_, ..] problems)
+{
+    <ul>@foreach (var problem in problems) { <li>@problem</li> }</ul>
+}
+<div class="row collection">
+    @foreach (var card in Cards.All.Cast<GameCard>().OrderBy(c => c.Cost).ThenBy(c => c.Name))
+    {
+        <div class="owned @(Profile.Collection[card.Id] == 0 ? "missing" : "")" @key="card.Id">
+            <CardFace Card="card" />
+            <div class="count">
+                <button aria-label="Remove @card.Name from deck" disabled="@(Profile.Deck[card.Id] == 0)" @onclick="() => Profile.RemoveFromDeck(card.Id)">−</button>
+                <span>@Profile.Deck[card.Id] in deck, own @Profile.Collection[card.Id]</span>
+                <button aria-label="Add @card.Name to deck" disabled="@(!Profile.CanAdd(card))" @onclick="() => Profile.AddToDeck(card.Id)">+</button>
+            </div>
+        </div>
+    }
+</div>

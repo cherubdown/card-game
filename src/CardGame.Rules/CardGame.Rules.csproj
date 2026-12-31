@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="$(EnginePath)/src/CardGameEngine/CardGameEngine.csproj" />
+    <ProjectReference Include="$(EnginePath)/src/CardGameEngine.Collecting/CardGameEngine.Collecting.csproj" />
+  </ItemGroup>
+</Project>

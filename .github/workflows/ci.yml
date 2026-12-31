@@ -1,0 +1,23 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: card-game
+      - uses: actions/checkout@v4
+        with:
+          repository: cherubdown/card-game-engine
+          path: card-game-engine
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: card-game/global.json
+      - run: dotnet test
+        working-directory: card-game

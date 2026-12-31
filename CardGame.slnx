@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/CardGame.Rules/CardGame.Rules.csproj" />
+  <Project Path="src/CardGame.Web/CardGame.Web.csproj" />
+  <Project Path="tests/CardGame.Tests/CardGame.Tests.csproj" />
+</Solution>
