@@ -1,0 +1,26 @@
+; Edit project settings in the Godot editor rather than here.
+config_version=5
+
+[application]
+
+config/name="Card Game"
+run/main_scene="res://Table.tscn"
+config/features=PackedStringArray("4.8", "C#", "GL Compatibility")
+boot_splash/bg_color=Color(0.12, 0.18, 0.2, 1)
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/mode="canvas_items"
+
+[dotnet]
+
+project/assembly_name="CardGame.Godot"
+project/solution_directory="../.."
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.12, 0.18, 0.2, 1)

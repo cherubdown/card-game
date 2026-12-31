@@ -12,10 +12,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: card-game
-      - uses: actions/checkout@v4
-        with:
-          repository: cherubdown/card-game-engine
-          path: card-game-engine
+      # Uses the engine branch with the same name as this one, if there is one, so paired changes can be tested together.
+      - run: |
+          url=https://github.com/cherubdown/card-game-engine
+          git clone --depth 1 --branch "$BRANCH" "$url" || git clone --depth 1 --branch main "$url"
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: card-game/global.json

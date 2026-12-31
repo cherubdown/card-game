@@ -1,0 +1,11 @@
+<Project Sdk="Godot.NET.Sdk/4.8.0">
+  <PropertyGroup>
+    <!-- Repeated from Directory.Build.props because the Godot editor adds net10.0 when this file has none. -->
+    <TargetFramework>net11.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <RootNamespace>CardGame.Godot</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\CardGame.Rules\CardGame.Rules.csproj" />
+  </ItemGroup>
+</Project>
