@@ -22,9 +22,9 @@ In Godot, import `card-game/src/CardGame.Godot/project.godot` and press F5. Run 
 - You start with 20 life and 5 cards. Whoever goes first skips their first draw. A coin flip decides who that is.
 - There are no mana cards. You get 1 mana on your first turn, 2 on your second, and so on. It refills every turn.
 - Play as many cards as you can pay for. A creature cannot attack on the turn it arrives.
-- You can attack once per turn with any of your creatures. They tap, so they cannot block until your next turn.
-- The defender may block each attacker with one untapped creature. Unblocked attackers hurt the player.
-- Creatures that fight hurt each other. Damage wears off when the next turn starts.
+- Each of your creatures can attack once per turn. You pick its target: any enemy creature, or the enemy player.
+- There is no blocking. A creature that is attacked hits back at the same time, even if it dies.
+- Damage to a creature stays until it dies, and so does any status effect. No card gives a status effect yet.
 - You lose at 0 life, or when you must draw from an empty deck.
 
 Space presses the main button and Escape cancels.

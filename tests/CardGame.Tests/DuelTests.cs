@@ -48,65 +48,58 @@ public class DuelTests
     {
         var match = StartWith("scout");
         var scout = Play(match, "scout");
-        Assert.Equal("Scout cannot attack this turn.", match.Submit(Duel.AttackWith(0, [scout])).Refusal);
+        Assert.Equal("Scout cannot attack this turn.", match.Submit(Duel.AttackWith(0, scout, Target.Player(1))).Refusal);
         EndTurns(match, 2);
-        Submit(match, Duel.AttackWith(0, [scout]));
+        Submit(match, Duel.AttackWith(0, scout, Target.Player(1)));
         Assert.Equal(18, Life(match, 1));
-        Assert.Equal("You already attacked this turn.", match.Submit(Duel.AttackWith(0, [scout])).Refusal);
+        Assert.Equal("Scout cannot attack this turn.", match.Submit(Duel.AttackWith(0, scout, Target.Player(1))).Refusal);
+        EndTurns(match, 2);
+        Submit(match, Duel.AttackWith(0, scout, Target.Player(1)));
+        Assert.Equal(16, Life(match, 1));
     }
 
     [Fact]
-    public void The_defender_picks_blocks_one_attacker_at_a_time()
+    public void Each_attacker_picks_any_enemy_creature_or_the_player()
     {
         var match = StartWith("scout");
         var first = Play(match, "scout");
         EndTurns(match, 1);
-        var blocker = Play(match, "scout");
+        var enemy = Play(match, "scout");
         EndTurns(match, 1);
         var second = Play(match, "scout");
-        EndTurns(match, 2);
-        Submit(match, Duel.AttackWith(0, [first, second]));
+        EndTurns(match, 1);
+        var otherEnemy = Play(match, "scout");
+        EndTurns(match, 1);
 
-        Assert.Equal((1, "Block Scout?"), (match.State.PendingChoice!.Player, match.State.PendingChoice.Prompt));
-        Assert.Equal([Target.Card(blocker)], match.State.PendingChoice.Options);
-        Submit(match, GameAction.Choose(1, Target.Card(blocker)));
+        Assert.Equal([Target.Card(enemy), Target.Card(otherEnemy), Target.Player(1)],
+            match.LegalActions(0).Where(a => a.Type == "attack" && a.Card == first).Select(a => a.Target!.Value));
+        foreach (var target in new Target?[] { Target.Player(0), Target.Card(second), null })
+            Assert.Equal("Attack an enemy creature or the enemy player.", match.Submit(new(0, "attack", first, target)).Refusal);
 
-        // The only blocker is used up, so the fight happens without another question.
-        Assert.Null(match.State.PendingChoice);
-        Assert.Equal(("discard", "discard", "board"), (Zone(match, first), Zone(match, blocker), Zone(match, second)));
-        Assert.Equal(18, Life(match, 1));
+        Submit(match, Duel.AttackWith(0, first, Target.Card(otherEnemy)));
+        Assert.Equal(("discard", "discard", "board"), (Zone(match, first), Zone(match, otherEnemy), Zone(match, enemy)));
+        Submit(match, Duel.AttackWith(0, second, Target.Player(1)));
+        Assert.Equal((20, 18), (Life(match, 0), Life(match, 1)));
     }
 
     [Fact]
-    public void Attackers_stay_tapped_and_cannot_block()
+    public void Both_creatures_take_damage_and_keep_it_in_later_turns()
     {
-        var match = StartWith("scout");
-        var mine = Play(match, "scout");
-        EndTurns(match, 1);
-        var theirs = Play(match, "scout");
-        EndTurns(match, 1);
-        Submit(match, Duel.AttackWith(0, [mine]));
-        Submit(match, GameAction.Choose(1));
-        EndTurns(match, 1);
-        Submit(match, Duel.AttackWith(1, [theirs]));
-        Assert.Null(match.State.PendingChoice);
-        Assert.Equal((18, 18), (Life(match, 0), Life(match, 1)));
-    }
-
-    [Fact]
-    public void Damage_wears_off_at_the_next_turn()
-    {
-        var match = Start([.. Enumerable.Range(0, 30).Select(i => i % 2 == 0 ? "spark" : "shieldbearer")]);
+        var match = StartWith("shieldbearer");
         EndTurns(match, 2);
-        var wall = Play(match, "shieldbearer");
-        EndTurns(match, 2);
-        Play(match, "spark", Target.Card(wall));
-        Assert.Equal(2, Duel.ToughnessLeft(match.State.Card(wall)));
+        var mine = Play(match, "shieldbearer");
         EndTurns(match, 1);
-        Assert.Equal(4, Duel.ToughnessLeft(match.State.Card(wall)));
-        Play(match, "spark", Target.Card(wall));
-        Play(match, "spark", Target.Card(wall));
-        Assert.Equal("discard", Zone(match, wall));
+        var theirs = Play(match, "shieldbearer");
+        EndTurns(match, 1);
+        for (var hits = 1; hits <= 3; hits++)
+        {
+            Submit(match, Duel.AttackWith(0, mine, Target.Card(theirs)));
+            EndTurns(match, 2);
+            Assert.Equal((4 - hits, 4 - hits), (Duel.ToughnessLeft(match.State.Card(mine)), Duel.ToughnessLeft(match.State.Card(theirs))));
+        }
+        Submit(match, Duel.AttackWith(0, mine, Target.Card(theirs)));
+        Assert.Equal(("discard", "discard"), (Zone(match, mine), Zone(match, theirs)));
+        Assert.Equal((20, 20), (Life(match, 0), Life(match, 1)));
     }
 
     [Fact]
@@ -144,7 +137,7 @@ public class DuelTests
         {
             var match = Duel.MirrorMatch("A", "B", seed);
             for (var i = 0; i < 1000 && match.State.Result is null; i++)
-                Submit(match, Opponent.Decide(match, match.State.PendingChoice?.Player ?? match.State.ActivePlayer));
+                Submit(match, Opponent.Decide(match, match.State.ActivePlayer));
             Assert.NotNull(match.State.Result);
             if (match.State.Result.Winners.Contains(0)) firstWins++;
         }
@@ -152,24 +145,34 @@ public class DuelTests
     }
 
     [Fact]
-    public void The_computer_takes_a_win_and_blocks_to_survive()
+    public void The_computer_makes_good_trades_but_takes_a_win_first()
     {
-        var match = StartWith("scout");
+        var match = Start([.. Enumerable.Range(0, 30).Select(i => i % 2 == 0 ? "scout" : "wolf")]);
+        EndTurns(match, 4);
+        var wolf = Play(match, "wolf");
+        EndTurns(match, 1);
         var scout = Play(match, "scout");
         EndTurns(match, 1);
-        Play(match, "scout");
-        // Trade hits until player 1 has 2 life left, then let the computer finish and defend.
-        while (Life(match, 1) > 2)
+        Assert.Equal(Target.Card(scout), FirstAttack(match).Target);
+
+        while (Life(match, 1) > 3)
         {
-            EndTurns(match, 1);
-            Submit(match, Duel.AttackWith(0, [scout]));
-            Submit(match, GameAction.Choose(1));
-            EndTurns(match, 1);
+            Submit(match, Duel.AttackWith(0, wolf, Target.Player(1)));
+            EndTurns(match, 2);
         }
-        EndTurns(match, 1);
-        var attack = Opponent.Decide(match.Fork(), 0);
-        Submit(match, Duel.AttackWith(0, [scout]));
-        Assert.Single(Opponent.Decide(match, 1).Chosen);
-        Assert.NotEqual("end", attack.Type);
+        Assert.Equal(Target.Player(1), FirstAttack(match).Target);
+    }
+
+    /// <summary>The first attack the computer makes this turn, tried on a copy of the match.</summary>
+    private static GameAction FirstAttack(Match match)
+    {
+        var copy = match.Fork();
+        while (true)
+        {
+            var move = Opponent.Decide(copy, copy.State.ActivePlayer);
+            if (move.Type == "attack") return move;
+            Assert.NotEqual("end", move.Type);
+            Submit(copy, move);
+        }
     }
 }

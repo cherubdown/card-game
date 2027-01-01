@@ -52,11 +52,11 @@ public partial class CardFace : Control
         stats.Text = $"{card.Power}/{card.Toughness - damage}";
         if (damage > 0) stats.AddThemeColorOverride("font_color", new Color("ff9c8f"));
 
-        if (state?.GetValueOrDefault(Duel.Tapped) > 0)
+        if (state?.GetValueOrDefault(Duel.Attacked) > 0)
         {
             face._body.RotationDegrees = 8;
             face._body.Modulate = new Color("b0b0b0");
-            face.Note = "Tapped";
+            face.Note = "Attacked";
         }
         else if (state?.GetValueOrDefault(Duel.Sick) > 0) face.Note = "Just arrived";
         return face;

@@ -16,9 +16,7 @@ public partial class Table : Control
     private int _me;
     private int _game; // goes up with each match, so a waiting opponent move from an old match is dropped
 
-    // What the player has clicked but not confirmed yet.
-    private int? _spell;
-    private readonly HashSet<int> _attackers = [];
+    private int? _picked; // the spell or attacker that is waiting for a target
 
     private readonly Dictionary<int, CardFace> _faces = [];
     private Action? _mainAction;
@@ -81,8 +79,7 @@ public partial class Table : Control
     private void Submit(GameAction action)
     {
         var result = _match.Submit(action);
-        _spell = null;
-        _attackers.Clear();
+        _picked = null;
         if (!result.Accepted)
         {
             Refresh();
@@ -115,41 +112,44 @@ public partial class Table : Control
 
     private void ClearPicks()
     {
-        _spell = null;
-        _attackers.Clear();
+        _picked = null;
+        Refresh();
+    }
+
+    private void Pick(int card)
+    {
+        _picked = card;
         Refresh();
     }
 
     private void ClickHand(int card)
     {
         var plays = _match.LegalActions(_me).Where(a => a.Type == "play" && a.Card == card).ToList();
-        if (_spell == card || plays.Count == 0) { ClearPicks(); return; }
+        if (_picked == card || plays.Count == 0) { ClearPicks(); return; }
         if (plays[0].Target is null) { SubmitMine(plays[0]); return; }
-        _attackers.Clear();
-        _spell = card;
-        Refresh();
+        Pick(card);
     }
 
     private void ClickBoard(int card)
     {
-        if (_spell is not null) { ClickTarget(Target.Card(card)); return; }
-        if (_match.ViewFor(_me).Choice is { } choice)
-        {
-            if (choice.Options.Contains(Target.Card(card))) SubmitMine(GameAction.Choose(_me, Target.Card(card)));
-            return;
-        }
-        if (!CanAttack(_match.ViewFor(_me), card)) return;
-        if (!_attackers.Remove(card)) _attackers.Add(card);
-        Refresh();
+        var view = _match.ViewFor(_me);
+        if (CanTarget(view, Target.Card(card))) ClickTarget(Target.Card(card));
+        else if (_picked == card) ClearPicks();
+        else if (CanAttack(view, card)) Pick(card);
     }
 
     private void ClickTarget(Target target)
     {
-        if (_spell is { } spell) SubmitMine(new GameAction(_me, "play", spell, target));
+        if (TargetedActions(_match.ViewFor(_me)).FirstOrDefault(a => a.Target == target) is { } action) SubmitMine(action);
     }
 
-    private static bool CanAttack(MatchView view, int card) =>
-        view.LegalActions.Any(a => a.Type == "attack" && a.Chosen.Contains(Target.Card(card)));
+    /// <summary>What the picked card can do, with one action for each target.</summary>
+    private IEnumerable<GameAction> TargetedActions(MatchView view) =>
+        view.LegalActions.Where(a => _picked is not null && a.Card == _picked && a.Target is not null);
+
+    private bool CanTarget(MatchView view, Target target) => TargetedActions(view).Any(a => a.Target == target);
+
+    private static bool CanAttack(MatchView view, int card) => view.LegalActions.Any(a => a.Type == "attack" && a.Card == card);
 
     // ---- Drawing ----
 
@@ -157,8 +157,8 @@ public partial class Table : Control
     {
         var view = _match.ViewFor(_me);
         _faces.Clear();
-        _myPanel.Show(view, _me, targetable: _spell is not null);
-        _enemyPanel.Show(view, Enemy, targetable: _spell is not null);
+        _myPanel.Show(view, _me, targetable: CanTarget(view, Target.Player(_me)));
+        _enemyPanel.Show(view, Enemy, targetable: CanTarget(view, Target.Player(Enemy)));
         ShowHand(view);
         ShowCardBacks(view.Zone("hand", Enemy).Count);
         ShowBoard(view, _myBoard, _me);
@@ -177,14 +177,13 @@ public partial class Table : Control
         (_message.Text, _mainButton.Text, _mainAction) = view switch
         {
             { Result: not null } => ("", "", null),
-            { Choice: { } choice } => ($"{_faces[choice.Then.Source!.Value].Card.Name} is attacking you. Click one of your creatures to block it.",
-                "No block", () => SubmitMine(GameAction.Choose(_me))),
             _ when view.WaitingFor != _me => ("The computer is thinking.", "Computer's turn", null),
-            _ when _spell is { } spell => ($"Click a creature or player for {_faces[spell].Card.Name}.", "Cancel", ClearPicks),
-            _ when _attackers.Count > 0 => ("Click more creatures to add them, or attack.", $"Attack with {_attackers.Count}",
-                () => SubmitMine(Duel.AttackWith(_me, _attackers.ToList()))),
+            _ when _picked is { } picked => (_faces[picked].Card.Kind == CardKind.Spell
+                    ? $"Click a creature or player for {_faces[picked].Card.Name}."
+                    : $"Click an enemy creature or the computer to attack with {_faces[picked].Card.Name}.",
+                "Cancel", ClearPicks),
             _ => (view.LegalActions.Any(a => a.Type == "attack")
-                    ? "Play cards from your hand, or click your creatures to attack."
+                    ? "Play cards from your hand, or click a creature to attack with it."
                     : view.LegalActions.Any(a => a.Type == "play") ? "Play cards from your hand." : "Nothing left to do. End your turn.",
                 "End turn", (Action?)(() => SubmitMine(new GameAction(_me, "end")))),
         };
@@ -204,7 +203,7 @@ public partial class Table : Control
             var face = Add(_myHand, card, state: null);
             face.LiftOnHover = true;
             face.Clicked += () => ClickHand(card.Id);
-            if (_spell == card.Id) face.Border = CardFace.Picked;
+            if (_picked == card.Id) face.Border = CardFace.Picked;
             else if (view.LegalActions.Any(a => a.Type == "play" && a.Card == card.Id)) face.Border = CardFace.Usable;
         }
     }
@@ -216,15 +215,8 @@ public partial class Table : Control
         {
             var face = Add(board, card, card.Counters);
             face.Clicked += () => ClickBoard(card.Id);
-            var target = Target.Card(card.Id);
-            if (_attackers.Contains(card.Id) || card.Counters.GetValueOrDefault(Duel.Attacking) > 0)
-            {
-                // While you choose blocks, the attacker in question stands out from the rest.
-                face.Border = view.Choice is { } open && open.Then.Source != card.Id ? CardFace.Danger.Darkened(0.4f) : CardFace.Danger;
-                face.Note = "Attacking";
-            }
-            else if (card.Counters.GetValueOrDefault(Duel.Blocking) > 0) face.Note = "Blocking";
-            else if (_spell is not null || view.Choice?.Options.Contains(target) == true || CanAttack(view, card.Id)) face.Border = CardFace.Usable;
+            if (_picked == card.Id) face.Border = CardFace.Picked;
+            else if (_picked is null ? CanAttack(view, card.Id) : CanTarget(view, Target.Card(card.Id))) face.Border = CardFace.Usable;
         }
     }
 
@@ -282,14 +274,13 @@ public partial class Table : Control
             case CardMoved { From.Name: "deck", To: { Name: "discard", Owner: { } player }, DefinitionId: { } id }:
                 Log($"{Who(player)}: hand is full, {Cards.All[id].Name} is discarded");
                 break;
-            case CardMoved { From.Name: "board", DefinitionId: { } id }:
+            case CardMoved { From.Name: "board", Card: { } dead, DefinitionId: { } id }:
                 Log($"{Cards.All[id].Name} dies");
+                if (_faces.TryGetValue(dead, out var dying)) FadeOut(dying);
                 break;
-            case GameNote { Name: "attack", Card: { } id }:
-                Log($"{NameOf(id)} attacks");
-                break;
-            case GameNote { Name: "block", Card: { } id, Target: { } attacker }:
-                Log($"{NameOf(id)} blocks {NameOf(attacker.Id)}");
+            case GameNote { Name: "attack", Card: { } id, Target: { } target }:
+                Log($"{NameOf(id)} attacks {(target.Kind == TargetKind.Card ? NameOf(target.Id) : target.Id == _me ? "you" : "the computer")}");
+                if (_faces.TryGetValue(id, out var attacker)) ShowAttack(attacker, ControlOf(target));
                 break;
             case PlayerCounterChanged { Counter: Duel.Life } life:
                 var change = life.After - life.Before;
@@ -300,6 +291,32 @@ public partial class Table : Control
                 PopNumber(face, damage.Before - damage.After);
                 break;
         }
+    }
+
+    private Control ControlOf(Target target) =>
+        target.Kind == TargetKind.Card ? _faces[target.Id] : target.Id == _me ? _myPanel : _enemyPanel;
+
+    /// <summary>Draws a line from the attacker to what it hits, which fades away.</summary>
+    private void ShowAttack(Control attacker, Control target)
+    {
+        var line = new Line2D { Width = 10, DefaultColor = CardFace.Danger, EndCapMode = Line2D.LineCapMode.Round };
+        line.AddPoint(attacker.GlobalPosition + attacker.Size / 2);
+        line.AddPoint(target.GlobalPosition + target.Size / 2);
+        _effects.AddChild(line);
+        var tween = line.CreateTween();
+        tween.TweenProperty(line, "modulate:a", 0, 0.4).SetDelay(0.5);
+        tween.TweenCallback(Callable.From(line.QueueFree));
+    }
+
+    /// <summary>Leaves a dead creature where it was for a moment, so it is clear what got hit, while the row closes up.</summary>
+    private void FadeOut(CardFace face)
+    {
+        face.Reparent(_effects);
+        _effects.MoveChild(face, 0); // under the attack line and damage numbers
+        face.MouseFilter = MouseFilterEnum.Ignore;
+        var tween = face.CreateTween();
+        tween.TweenProperty(face, "modulate:a", 0, 0.4).SetDelay(0.5);
+        tween.TweenCallback(Callable.From(face.QueueFree));
     }
 
     private void PopNumber(Control over, int amount)
