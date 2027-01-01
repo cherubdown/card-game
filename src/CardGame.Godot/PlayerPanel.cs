@@ -4,7 +4,7 @@ using Godot;
 
 namespace CardGame.Godot;
 
-/// <summary>One player's name, life, mana and pile sizes. Spells can target it.</summary>
+/// <summary>One player's name, life, mana and pile sizes. Spells and attacks can target it.</summary>
 public partial class PlayerPanel : Panel
 {
     public event Action? Clicked;

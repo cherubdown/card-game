@@ -3,8 +3,9 @@ using CardGameEngine;
 namespace CardGame.Rules;
 
 /// <summary>
-/// The rules of a two-player duel, a stripped-down Magic: play creatures and spells, attack once a turn,
-/// let the defender block, and bring the other player from 20 life to 0. There are no mana cards.
+/// The rules of a two-player duel: play creatures and spells, attack with each creature once a turn, and bring
+/// the other player from 20 life to 0. Attackers pick their own target, there is no blocking, and damage to
+/// creatures never wears off. There are no mana cards.
 /// </summary>
 public static class Duel
 {
@@ -15,10 +16,8 @@ public static class Duel
     // Counters, for reading a match. Players:
     public const string Life = "life", Mana = "mana";
     public static readonly string ManaPool = TurnResource.PoolCounterOf(Mana);
-    private const string HasAttacked = "has-attacked";
-    // Creatures. "Sick" ones arrived this turn. "Attacking" is 1 while attacking and 2 once the defender has
-    // decided on a block. "Blocking" holds the attacker's card id.
-    public const string Damage = "damage", Tapped = "tapped", Sick = "sick", Attacking = "attacking", Blocking = "blocking";
+    // Creatures. "Sick" ones arrived this turn, and "attacked" ones have used this turn's attack.
+    public const string Damage = "damage", Attacked = "attacked", Sick = "sick";
 
     public static GameDefinition Game { get; } = new GameBuilder("duel", Cards.All)
         .PlayerZone("deck", ZoneVisibility.Nobody)
@@ -39,9 +38,6 @@ public static class Duel
         .Effect("draw", (game, call) => { for (var i = 0; i < call.Amount; i++) Draw(game, call.Player); })
         .Effect("damage", (game, call) => Hurt(game, call.Target!.Value, call.Amount))
         .Effect("gain-life", (game, call) => game.Add(game.State.Players[call.Player], Life, call.Amount))
-        .Effect("ask-blocks", AskForNextBlock)
-        .Effect("block", Block)
-        .Effect("combat", Combat)
         .Effect("die", (game, call) =>
         {
             if (game.State.Card(call.Source!.Value) is { Zone.Name: "board" } card) game.Move(card, "discard", card.Owner, toTop: true);
@@ -58,13 +54,12 @@ public static class Duel
     public static Match MirrorMatch(string first, string second, ulong seed) => Match.Start(Game,
         [new(first, Cards.StarterDeck.ToCardIds()), new(second, Cards.StarterDeck.ToCardIds())], seed);
 
-    /// <summary>An attack with several creatures at once.</summary>
-    public static GameAction AttackWith(int player, IEnumerable<int> creatures) =>
-        new(player, "attack") { Chosen = [.. creatures.Select(Target.Card)] };
+    /// <summary>One creature attacking an enemy creature or the enemy player.</summary>
+    public static GameAction AttackWith(int player, int creature, Target target) => new(player, "attack", creature, target);
 
     public static GameCard Printed(CardInstance card) => (GameCard)card.Definition;
     public static int ToughnessLeft(CardInstance card) => Printed(card).Toughness - card.Counters[Damage];
-    public static bool CanAttack(CardInstance card) => card.Counters[Tapped] == 0 && card.Counters[Sick] == 0;
+    public static bool CanAttack(CardInstance card) => card.Counters[Attacked] == 0 && card.Counters[Sick] == 0;
 
     // ---- Setup and turns ----
 
@@ -82,14 +77,10 @@ public static class Duel
     private static void StartTurn(RuleContext game)
     {
         var player = game.State.Players[game.State.ActivePlayer];
-        game.Set(player, HasAttacked, 0);
+        // Only what limits attacking is reset. Damage and any other lasting effect on a creature stays until it dies.
         foreach (var other in game.State.Players)
-            foreach (var card in game.State.Zone("board", other.Index)) game.Set(card, Damage, 0); // damage wears off each turn
-        foreach (var card in game.State.Zone("board", player.Index))
-        {
-            game.Set(card, Tapped, 0);
-            game.Set(card, Sick, 0);
-        }
+            foreach (var card in game.State.Zone("board", other.Index)) game.Set(card, Attacked, 0);
+        foreach (var card in game.State.Zone("board", player.Index)) game.Set(card, Sick, 0);
         if (game.State.Turn > 1) game.Queue(new EffectCall("draw", player.Index, Amount: 1)); // going first costs a draw
     }
 
@@ -145,82 +136,30 @@ public static class Duel
 
     // ---- Combat ----
 
-    /// <summary>Attacking with each creature alone, and with everything. Any other group is legal too.</summary>
-    private static IEnumerable<GameAction> AttackCandidates(GameState state, int player)
-    {
-        var ready = state.Zone("board", player).Where(CanAttack).Select(c => c.Id).ToList();
-        foreach (var id in ready) yield return AttackWith(player, [id]);
-        if (ready.Count > 1) yield return AttackWith(player, ready);
-    }
+    private static IEnumerable<GameAction> AttackCandidates(GameState state, int player) =>
+        from card in state.Zone("board", player)
+        from target in AttackTargets(state, player)
+        select AttackWith(player, card.Id, target);
+
+    private static IEnumerable<Target> AttackTargets(GameState state, int player) =>
+        state.Zone("board", 1 - player).Select(c => Target.Card(c.Id)).Append(Target.Player(1 - player));
 
     private static string? RefuseAttack(GameState state, GameAction action)
     {
-        if (state.Players[action.Player].Counters[HasAttacked] > 0) return "You already attacked this turn.";
-        if (action.Chosen.Count == 0 || action.Chosen.Distinct().Count() != action.Chosen.Count) return "Pick the creatures to attack with.";
-        var mine = state.Zone("board", action.Player);
-        foreach (var chosen in action.Chosen)
-        {
-            if (mine.FirstOrDefault(c => Target.Card(c.Id) == chosen) is not { } card) return "Attack with creatures on your board.";
-            if (!CanAttack(card)) return $"{card.Definition.Name} cannot attack this turn.";
-        }
-        return null;
+        if (state.Zone("board", action.Player).FirstOrDefault(c => c.Id == action.Card) is not { } card) return "Attack with a creature on your board.";
+        if (!CanAttack(card)) return $"{card.Definition.Name} cannot attack this turn.";
+        return action.Target is { } target && AttackTargets(state, action.Player).Contains(target)
+            ? null : "Attack an enemy creature or the enemy player.";
     }
 
+    /// <summary>The attacker hits its target. A creature that is attacked hits back at the same time, even if it dies.</summary>
     private static void Attack(RuleContext game, GameAction action)
     {
-        game.Set(game.State.Players[action.Player], HasAttacked, 1);
-        foreach (var chosen in action.Chosen)
-        {
-            var card = game.State.Card(chosen.Id);
-            game.Set(card, Tapped, 1);
-            game.Set(card, Attacking, 1);
-            game.Note(new GameNote("attack", action.Player, card.Id));
-        }
-        game.Queue(new EffectCall("ask-blocks", 1 - action.Player));
-    }
-
-    /// <summary>Asks the defender about one attacker at a time, then fights. Each attacker takes one blocker at most.</summary>
-    private static void AskForNextBlock(RuleContext game, EffectCall call)
-    {
-        var defender = call.Player;
-        var next = game.State.Zone("board", 1 - defender).FirstOrDefault(c => c.Counters[Attacking] == 1);
-        var blockers = game.State.Zone("board", defender).Where(c => c.Counters[Tapped] == 0 && c.Counters[Blocking] == 0).ToList();
-        if (next is null || blockers.Count == 0)
-        {
-            game.Queue(new EffectCall("combat", 1 - defender));
-            return;
-        }
-        game.Set(next, Attacking, 2);
-        game.Choose(defender, $"Block {next.Definition.Name}?", [.. blockers.Select(c => Target.Card(c.Id))], 0, 1,
-            new EffectCall("block", defender, next.Id));
-    }
-
-    private static void Block(RuleContext game, EffectCall call)
-    {
-        if (call.Chosen is [var blocker])
-        {
-            game.Set(game.State.Card(blocker.Id), Blocking, call.Source!.Value);
-            game.Note(new GameNote("block", call.Player, blocker.Id, Target.Card(call.Source.Value)));
-        }
-        game.Queue(new EffectCall("ask-blocks", call.Player));
-    }
-
-    /// <summary>All creatures strike at the same time. The dead leave the board afterwards.</summary>
-    private static void Combat(RuleContext game, EffectCall call)
-    {
-        var attackers = game.State.Zone("board", call.Player).Where(c => c.Counters[Attacking] > 0).ToList();
-        var blockers = game.State.Zone("board", 1 - call.Player).Where(c => c.Counters[Blocking] > 0).ToList();
-        foreach (var attacker in attackers)
-        {
-            game.Set(attacker, Attacking, 0);
-            if (blockers.FirstOrDefault(b => b.Counters[Blocking] == attacker.Id) is { } blocker)
-            {
-                Hurt(game, Target.Card(blocker.Id), Printed(attacker).Power);
-                Hurt(game, Target.Card(attacker.Id), Printed(blocker).Power);
-            }
-            else Hurt(game, Target.Player(1 - call.Player), Printed(attacker).Power);
-        }
-        foreach (var blocker in blockers) game.Set(blocker, Blocking, 0);
+        var (attacker, target) = (game.State.Card(action.Card!.Value), action.Target!.Value);
+        game.Set(attacker, Attacked, 1);
+        game.Note(new GameNote("attack", action.Player, attacker.Id, target));
+        Hurt(game, target, Printed(attacker).Power);
+        if (target.Kind == TargetKind.Card) Hurt(game, Target.Card(attacker.Id), Printed(game.State.Card(target.Id)).Power);
     }
 
     private static void Hurt(RuleContext game, Target target, int amount)
